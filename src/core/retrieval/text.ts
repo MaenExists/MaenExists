@@ -49,6 +49,37 @@ export function rawTokens(input: string): string[] {
   return out;
 }
 
+export const isStopword = (t: string) => STOPWORDS.has(t);
+
+/**
+ * Optimal-string-alignment edit distance (Levenshtein + adjacent transposition,
+ * so "teh" -> "the" costs 1, like a real typo). Gives up and returns max + 1 as
+ * soon as every cell in a row exceeds `max`: spell-checking scans many
+ * candidates and almost all of them are far away.
+ */
+export function editDistance(a: string, b: string, max = Infinity): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const m = a.length;
+  const n = b.length;
+  let prev2 = new Array<number>(n + 1).fill(0);
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let cur = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    let rowMin = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, prev2[j - 2] + 1);
+      cur[j] = d;
+      if (d < rowMin) rowMin = d;
+    }
+    if (rowMin > max) return max + 1;
+    [prev2, prev, cur] = [prev, cur, prev2];
+  }
+  return prev[n];
+}
+
 /** Full analysis: tokens -> stopword filter -> stem. */
 export function analyze(input: string): string[] {
   const out: string[] = [];

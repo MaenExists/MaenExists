@@ -218,3 +218,63 @@ describe("hybrid retrieval", () => {
     assert.ok(rel.every((id) => [8, 12].includes(id)), `got ${rel}`);
   });
 });
+
+describe("spell-correction (suggest)", () => {
+  const docs: IndexDoc[] = [
+    { id: 1, body: "Consistency beats intensity.", source: "", tags: ["habits"], vector: null },
+    { id: 2, body: "Discipline is remembering what you want.", source: "", tags: [], vector: null },
+    { id: 3, body: "The obstacle is the way.", source: "Marcus Aurelius", tags: ["stoic"], vector: null },
+    { id: 4, body: "My secret plan is xylophonic.", source: "", tags: [], vector: null, isPrivate: true } as IndexDoc,
+  ];
+  const idx = new PillIndex(docs);
+  const publicOnly = (d: IndexDoc) => !(d as IndexDoc & { isPrivate?: boolean }).isPrivate;
+
+  it("fixes one- and two-edit typos to real corpus words (not stems)", () => {
+    assert.deepEqual(idx.suggest("consistancy "), { query: "consistency ", corrections: [{ from: "consistancy", to: "consistency" }] });
+    assert.equal(idx.suggest("dicsipline is hard")?.query, "discipline is hard"); // transposition = 1 edit
+    assert.equal(idx.suggest("obstcle")?.query, "obstacle");
+    assert.equal(idx.suggest("dsciplne ")?.query, "discipline "); // 2 edits, long word
+  });
+
+  it("leaves known words, short words, stopwords, numbers, tags and phrases alone", () => {
+    assert.equal(idx.suggest("consistency beats"), null);
+    assert.equal(idx.suggest("wya"), null); // too short to fix safely
+    assert.equal(idx.suggest("should 2024 "), null);
+    assert.equal(idx.suggest("#stoik \"obstcle\" "), null);
+    assert.equal(idx.suggest("marcos ")?.query, "marcus "); // names in sources count too
+  });
+
+  it("does not correct a word that is still being typed", () => {
+    assert.equal(idx.suggest("consis"), null); // prefix of a real word
+    assert.equal(idx.suggest("consis "), null); // finished but short/ambiguous: no 1-edit word
+    assert.equal(idx.suggest("obstcle")?.query, "obstacle"); // typing, but no word starts with it
+  });
+
+  it("never suggests a word that only exists in pills the caller cannot see", () => {
+    assert.equal(idx.suggest("xylophonik ", publicOnly), null);
+    assert.equal(idx.suggest("xylophonik ")?.query, "xylophonic ");
+  });
+
+  it("topCosine is the best raw cosine over visible embedded docs", () => {
+    const v = new PillIndex([
+      { id: 1, body: "a", source: "", tags: [], vector: [1, 0] },
+      { id: 2, body: "b", source: "", tags: [], vector: [0, 1] },
+    ]);
+    assert.ok(Math.abs(v.topCosine([1, 0]) - 1) < 1e-9);
+    assert.ok(Math.abs(v.topCosine([1, 0], (d) => d.id === 2)) < 1e-9);
+  });
+});
+
+describe("spell-correction vs inflections", () => {
+  const idx = new PillIndex([
+    { id: 1, body: "Build the habit, then the habit builds you.", source: "", tags: [], vector: null },
+    { id: 2, body: "Consistency beats intensity.", source: "", tags: [], vector: null },
+  ]);
+  it("does not 'correct' an inflection of a known word", () => {
+    assert.equal(idx.suggest("habits "), null);
+    assert.equal(idx.suggest("building "), null);
+  });
+  it("does correct a typo that happens to share the stem", () => {
+    assert.equal(idx.suggest("consistancy ")?.query, "consistency ");
+  });
+});

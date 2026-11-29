@@ -18,10 +18,13 @@
  *   5. Diversity  Maximal Marginal Relevance re-ranking so the top results
  *                 are not five paraphrases of the same idea.
  *
+ * Spell-correction (suggest) is separate: the caller decides whether to use
+ * the corrected query, because only it can compare embeddings of both.
+ *
  * Pure and deterministic: no I/O, so it runs identically in Workers and tests.
  */
 
-import { analyze, diceSimilarity, normalize, rawTokens, trigrams } from "./text.ts";
+import { analyze, diceSimilarity, editDistance, isStopword, normalize, rawTokens, stem, trigrams } from "./text.ts";
 import { cosineWithNorms, meanStd, norm, type Vec } from "./vector.ts";
 
 export interface IndexDoc {
@@ -86,6 +89,16 @@ const Z_MIN_CORPUS = 12; // below this the std estimate is unreliable -> skip ga
 const MMR_LAMBDA = 0.5;
 const DUP_COSINE = 0.8; // bge-m3: paraphrases ≳ 0.85, same topic ≈ 0.6–0.75
 const DUP_JACCARD = 0.6; // fallback when a pill has no embedding
+// Spell-correction: words shorter than this are too ambiguous to fix
+// ("cat" is one edit from dozens of words). Longer words may take 2 edits.
+const SPELL_MIN_LEN = 4;
+const SPELL_TWO_EDITS_LEN = 8;
+
+export interface Suggestion {
+  /** The query with misspelled words replaced (normalized: lowercase, no Latin diacritics). */
+  query: string;
+  corrections: { from: string; to: string }[];
+}
 
 interface Posting {
   doc: number; // index into docs[]
@@ -141,6 +154,11 @@ export class PillIndex {
   private readonly termSets: Set<string>[];
   private readonly normBodies: string[];
   private readonly tagSets: Set<string>[];
+  // Spell-correction works on surface words, not stems: a correction has to be
+  // a real word to embed ("consistency"), and stems aren't ("consist").
+  private readonly surfaces: string[] = []; // sorted, for prefix binary search
+  private readonly surfaceStem = new Map<string, string>();
+  private readonly surfaceGrams = new Map<string, string[]>();
 
   constructor(docs: IndexDoc[]) {
     this.docs = docs;
@@ -201,6 +219,21 @@ export class PillIndex {
     docs.forEach((d, i) => (this.norms[i] = d.vector ? norm(d.vector) : 0));
     this.normBodies = docs.map((d) => normalize(`${d.body} ${d.source}`));
     this.tagSets = docs.map((d) => new Set(d.tags.map(normalizeTag)));
+
+    for (const d of docs) {
+      for (const w of rawTokens(`${d.body} ${d.source} ${d.tags.join(" ")}`)) {
+        if (w.length < 3 || isStopword(w) || this.surfaceStem.has(w)) continue;
+        this.surfaceStem.set(w, stem(w));
+      }
+    }
+    this.surfaces = [...this.surfaceStem.keys()].sort();
+    for (const w of this.surfaces) {
+      for (const g of new Set(this.grams(w))) {
+        let list = this.surfaceGrams.get(g);
+        if (!list) this.surfaceGrams.set(g, (list = []));
+        list.push(w);
+      }
+    }
   }
 
   get size() {
@@ -401,6 +434,99 @@ export class PillIndex {
       semantic: denseScores.has(doc) ? round(denseScores.get(doc)!) : null,
       matched: [...(matched.get(doc) || [])],
     }));
+  }
+
+  /**
+   * "Did you mean": replace query words the corpus doesn't contain with the
+   * closest corpus word (edit distance ≤ 1, or ≤ 2 for long words; ties go to
+   * the word in more visible docs). Only words from docs passing `filter` are
+   * candidates — otherwise a suggestion could leak a private pill's wording.
+   * Quoted phrases and #tags are left alone. Returns null if nothing changed.
+   */
+  suggest(query: string, filter?: (d: IndexDoc) => boolean): Suggestion | null {
+    const allowed = (i: number) => !filter || filter(this.docs[i]);
+    const text = normalize(query);
+    const typingLast = !/\s$/.test(query);
+    const corrections: { from: string; to: string }[] = [];
+    const out = text.replace(
+      /"[^"]*"|#[\p{L}\p{N}_-]+|[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:'\p{L}+)?/gu,
+      (tok: string, offset: number) => {
+        if (tok[0] === '"' || tok[0] === "#") return tok;
+        const word = tok.replace(/'s$/, "").replace(/'/g, "");
+        const fix = this.correctWord(word, allowed, typingLast && offset + tok.length === text.length);
+        if (!fix) return tok;
+        corrections.push({ from: word, to: fix });
+        return fix;
+      }
+    );
+    return corrections.length ? { query: out, corrections } : null;
+  }
+
+  /** Number of allowed docs containing this stem (0 = unknown to the caller). */
+  private visibleDf(term: string, allowed: (i: number) => boolean): number {
+    let n = 0;
+    for (const p of this.postings.get(term) || []) if (allowed(p.doc)) n++;
+    return n;
+  }
+
+  private correctWord(word: string, allowed: (i: number) => boolean, typing: boolean): string | null {
+    if (word.length < SPELL_MIN_LEN || /\p{N}/u.test(word) || isStopword(word)) return null;
+    const wordStem = stem(word);
+    if (this.surfaceStem.has(word) && this.visibleDf(wordStem, allowed) > 0) return null; // known word
+    // Stem known but the exact word isn't: either an inflection ("habits" when
+    // pills say "habit") — fine as-is — or a typo the stemmer happened to fold
+    // ("consistancy" -> "consist"). Lexical search already matches both; only
+    // the embedding suffers from the typo. Accept only same-stem candidates
+    // that aren't plain suffix variants of the word.
+    const stemKnown = this.visibleDf(wordStem, allowed) > 0;
+
+    // A word still being typed is usually a prefix of a real word: not a typo (yet).
+    if (typing) {
+      let lo = 0;
+      let hi = this.surfaces.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.surfaces[mid] < word) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let i = lo; i < this.surfaces.length && this.surfaces[i].startsWith(word); i++) {
+        if (this.visibleDf(this.surfaceStem.get(this.surfaces[i])!, allowed) > 0) return null;
+      }
+    }
+
+    const max = word.length >= SPELL_TWO_EDITS_LEN ? 2 : 1;
+    const candidates = new Set<string>();
+    for (const g of this.grams(word)) for (const v of this.surfaceGrams.get(g) || []) candidates.add(v);
+    let best: string | null = null;
+    let bestD = max + 1;
+    let bestDf = 0;
+    for (const v of candidates) {
+      if (Math.abs(v.length - word.length) > max) continue;
+      if (stemKnown && (this.surfaceStem.get(v) !== wordStem || v.startsWith(word) || word.startsWith(v))) continue;
+      const d = editDistance(word, v, max);
+      if (d > max || d > bestD) continue;
+      const df = this.visibleDf(this.surfaceStem.get(v)!, allowed);
+      if (df === 0) continue;
+      if (d < bestD || df > bestDf || (df === bestDf && best !== null && v < best)) {
+        best = v;
+        bestD = d;
+        bestDf = df;
+      }
+    }
+    return best;
+  }
+
+  /** Highest raw cosine between a query vector and any allowed embedded doc (-1 if none). */
+  topCosine(qv: Vec, filter?: (d: IndexDoc) => boolean): number {
+    const qn = norm(qv);
+    let top = -1;
+    for (let i = 0; i < this.docs.length; i++) {
+      const v = this.docs[i].vector;
+      if (!v || (filter && !filter(this.docs[i]))) continue;
+      const c = cosineWithNorms(qv, qn, v, this.norms[i]);
+      if (c > top) top = c;
+    }
+    return top;
   }
 
   /** Similarity between two indexed docs: cosine if both embedded, else term-set Jaccard. */
