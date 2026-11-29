@@ -10,3 +10,8 @@
 /write
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-store
+
+# Pages serves the page at /write/ (trailing slash); the exact rule above doesn't match it.
+/write/*
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
