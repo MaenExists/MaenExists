@@ -11,9 +11,10 @@
 - [x] Production live: remote D1, secrets (ADMIN_PASSWORD_HASH, EXPORT_TOKEN), Workers AI
 - [x] UI redesign: brutalist instrument panel with film layer (boot, grain, timecode, scramble)
 - [x] Owner login moved to /write (2026-11-29); noindex/no-store headers on /write/
+- [x] Query spell-correction: edit distance over visible corpus words, verified by embedding both
+      (real bge-m3: "habbit" 0.44 junk -> 0.66 right pill; "lazy" left alone)
 
 ## In Progress
-- [ ] Query spell-correction before embedding (misspelled single words embed poorly)
 
 ## Next
 - [ ] Import the paper notebook ("Some pills I like")

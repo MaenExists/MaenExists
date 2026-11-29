@@ -20,7 +20,7 @@ Every query runs two searches, then fuses them (`src/core/retrieval/engine.ts`):
 | Fusion | Weighted Reciprocal Rank Fusion (`Σ w / (60 + rank)`), with the lexical vote scaled by coverage |
 | Diversity | MMR re-ranking that demotes near-paraphrases only |
 
-Also included: related pills (z-gated nearest neighbours), a deterministic daily pill, and `#tag` and `"exact phrase"` operators.
+Also included: spell-correction (corpus words by edit distance, used only when its embedding lands closer to a real pill than the typed query's), related pills (z-gated nearest neighbours), a deterministic daily pill, and `#tag` and `"exact phrase"` operators.
 Each result shows why it matched (`sem 0.61`, `lex #1`).
 
 If the model is down or slow (4 s timeout), saving and lexical search keep working.
