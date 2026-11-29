@@ -1,0 +1,51 @@
+name: Backup pills
+
+# Nightly plain-text backup of every pill (including private ones) into this
+# repo. D1 is the live store; git is the lifetime archive.
+# Needs repo secrets: SITE_URL (e.g. https://maenexists.pages.dev) and EXPORT_TOKEN.
+# NOTE: if this repo is public, private pills become public via this file.
+# Keep the repo private, or set BACKUP_PUBLIC_ONLY to "true" below.
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BACKUP_PUBLIC_ONLY: "true"
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Export pills
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          EXPORT_TOKEN: ${{ secrets.EXPORT_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 60 -H "Authorization: Bearer $EXPORT_TOKEN" "$SITE_URL/api/export" -o export.json
+          # Refuse to overwrite the archive with anything that isn't a real export.
+          jq -e '.format == "maenexists-pills/v1" and (.pills | type == "array")' export.json > /dev/null
+          mkdir -p backup
+          if [ "$BACKUP_PUBLIC_ONLY" = "true" ]; then
+            jq '{format, pills: [.pills[] | select(.private | not)]}' export.json > backup/pills.json
+          else
+            jq '{format, pills}' export.json > backup/pills.json
+          fi
+          rm export.json
+          echo "pills: $(jq '.pills | length' backup/pills.json)"
+
+      - name: Commit if changed
+        run: |
+          git config user.name "pills-backup"
+          git config user.email "actions@users.noreply.github.com"
+          git add backup/pills.json
+          # [skip ci] stops both GitHub CI and the Cloudflare Pages rebuild.
+          git diff --cached --quiet || git commit -m "Backup pills $(date -u +%F) [skip ci]"
+          git push
