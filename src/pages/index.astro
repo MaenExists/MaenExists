@@ -4,62 +4,77 @@ import { siteConfig } from "../data/site";
 ---
 
 <BaseLayout>
-  <div class="frame">
-    <header class="row topbar">
-      <a class="cell brand" href="/">{siteConfig.name}</a>
-      <div class="cell title">
-        <span>{siteConfig.title}</span>
-        <span class="count" id="count"></span>
-      </div>
-      <button class="cell bar-btn" type="button" data-theme-toggle aria-label="Toggle theme">light</button>
-      <button class="cell bar-btn" type="button" id="logout" hidden>exit</button>
-    </header>
+  <div class="grain" aria-hidden="true"></div>
 
-    <div class="row search" role="search">
-      <label class="cell label" for="q">Query</label>
-      <input
-        id="q"
-        type="search"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="what you have, or what you need…"
-        aria-describedby="status"
-      />
-      <div class="cell status label" id="status"><span class="kbd">/</span></div>
+  <div class="frame">
+    <div class="sticky">
+      <header class="row topbar">
+        <a class="cell brand" href="/"><span class="rec"></span><span class="name">ME/01</span></a>
+        <div class="cell title">
+          <span>{siteConfig.title}</span>
+          <span class="count" id="count">—</span>
+        </div>
+        <button class="cell bar-btn" type="button" data-theme-toggle aria-label="Toggle theme">light</button>
+        <button class="cell bar-btn" type="button" id="logout" hidden>exit</button>
+      </header>
+
+      <div class="row search" role="search">
+        <label class="cell label" for="q">Query</label>
+        <div class="prompt">
+          <input
+            id="q"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="what you have, or what you need"
+            aria-describedby="status"
+          />
+        </div>
+        <div class="cell status" id="status">
+          <span class="big" id="status-big"><span class="kbd">/</span></span>
+          <span class="label" id="status-small">ready</span>
+        </div>
+      </div>
     </div>
 
-    <div class="row tags-row" id="tags-row" hidden>
+    <div class="row tags-row two" id="tags-row" hidden>
       <div class="cell label">Tags</div>
       <div class="tag-strip" id="tags"></div>
     </div>
 
     <section class="row capture" id="capture" hidden aria-label="New pill">
-      <div class="cell label">New<br /><span class="kbd">n</span></div>
+      <div class="cell rail-mode">
+        <span class="label">New</span>
+        <span class="kbd" style="align-self:flex-start">N</span>
+      </div>
       <form id="capture-form">
-        <textarea id="c-body" name="body" placeholder="A pill. One or two sentences that carry the whole idea." maxlength="2000" required></textarea>
+        <textarea id="c-body" name="body" placeholder="One or two sentences that carry the whole idea." maxlength="2000" required></textarea>
         <div class="capture-meta">
-          <input id="c-source" name="source" placeholder="source — who / where" maxlength="200" />
-          <input id="c-tags" name="tags" placeholder="tags, comma separated" />
-          <button type="button" class="toggle" id="c-private" aria-pressed="false">public</button>
-          <button type="submit" class="save" id="c-save">save ⌘↵</button>
+          <input id="c-source" name="source" placeholder="source · who / where" maxlength="200" />
+          <input id="c-tags" name="tags" placeholder="tags · comma separated" />
         </div>
       </form>
+      <div class="gauge-cell keep">
+        <span class="chars label" id="c-chars">0 / 2000</span>
+        <button type="button" class="toggle" id="c-private" aria-pressed="false">public</button>
+        <button type="submit" form="capture-form" class="save" id="c-save">save ⌘↵</button>
+      </div>
     </section>
 
-    <div class="row notice" id="notice" hidden>
+    <div class="row notice two" id="notice" hidden>
       <div class="cell label">Index</div>
-      <div class="cell"><span id="notice-text"></span><button class="link-btn" id="reindex" type="button">embed now</button></div>
+      <div class="cell"><span id="notice-text"></span>&nbsp;&nbsp;<button class="link-btn" id="reindex" type="button">embed now</button></div>
     </div>
 
-    <main id="list" aria-live="polite"></main>
+    <main class="list" id="list" aria-live="polite"></main>
 
-    <section class="row" id="import-row" hidden>
+    <section class="row two" id="import-row" hidden>
       <div class="cell label">Import</div>
       <div class="cell import">
         <details>
           <summary>bulk import from your notebook</summary>
           <p class="hint">
-            One pill per paragraph (separate with a blank line). Optional last lines: <code>— source</code> and <code>#tag #tag</code>.
+            One pill per paragraph (blank line between). Optional last lines: <code>— source</code> and <code>#tag #tag</code>.
           </p>
           <textarea id="import-text" spellcheck="false"></textarea>
           <button class="link-btn" id="import-go" type="button">import</button>
@@ -68,14 +83,20 @@ import { siteConfig } from "../data/site";
       </div>
     </section>
 
-    <div class="spacer" aria-hidden="true"><div></div><div></div></div>
-
-    <footer class="row footer">
-      <div class="cell">©{new Date().getFullYear()}</div>
-      <div class="cell" id="footer-left">pills: short, dense, effective</div>
-      <div class="cell"><button id="logout-all" class="bar-btn" type="button" hidden>exit everywhere</button></div>
-    </footer>
+    <div class="spacer" aria-hidden="true"><div></div><div></div><div></div></div>
   </div>
+
+  <footer class="statusbar" aria-label="Status">
+    <span class="mode" id="mode" data-mode="NORMAL">NORMAL</span>
+    <span class="hide-sm">pills.db</span>
+    <span id="sb-hits">— pills</span>
+    <span class="hide-sm" id="sb-engine">hybrid</span>
+    <span class="grow"></span>
+    <span class="hide-sm" id="sb-xy">X 0000 Y 0000</span>
+    <span class="rec tc" id="sb-tc">00:00:00:00</span>
+    <span class="hide-sm" id="sb-date"></span>
+    <span class="end hide-sm" id="sb-owner" hidden><button id="logout-all" type="button">exit everywhere</button></span>
+  </footer>
 
   <script>
     import "../client/app.ts";

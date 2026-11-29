@@ -6,16 +6,21 @@ import { siteConfig } from "../data/site";
 ---
 
 <BaseLayout title={siteConfig.name} noindex>
-  <main class="gate">
+  <div class="grain" aria-hidden="true"></div>
+  <main class="gate" id="gate-main">
     <form id="gate" autocomplete="on">
       <div class="head">
-        <a class="cell brand" href="/">{siteConfig.name}</a>
-        <span class="cell label">gate</span>
+        <a class="cell brand" href="/"><span class="rec"></span>{siteConfig.name}</a>
+        <span class="cell label">reel 00 · gate</span>
+      </div>
+      <div class="title-card">
+        <span class="label">restricted area</span>
+        <h1>Owner only.</h1>
       </div>
       <input type="text" name="username" value="maen" autocomplete="username" hidden />
       <input id="pw" type="password" name="password" placeholder="password" autocomplete="current-password" required autofocus />
       <p class="cell error" id="err" role="alert" hidden></p>
-      <button type="submit" id="go">enter →</button>
+      <button type="submit" id="go">roll camera →</button>
     </form>
   </main>
 
@@ -45,6 +50,10 @@ import { siteConfig } from "../data/site";
         const data = await res.json().catch(() => ({}));
         err.textContent = data.error || `Error ${res.status}`;
         err.hidden = false;
+        const main = document.getElementById("gate-main")!;
+        main.classList.remove("denied");
+        void main.offsetWidth; // restart the shake animation
+        main.classList.add("denied");
         pw.select();
       } catch {
         err.textContent = "Network error.";

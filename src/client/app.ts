@@ -7,6 +7,7 @@
  */
 
 import { parseNotebook } from "../core/import.ts";
+import { boot as bootFx, crosshair, flash, reducedMotion, scramble, stagger, startTimecode } from "./fx.ts";
 import { analyze } from "../core/retrieval/text.ts";
 
 interface Pill {
@@ -76,13 +77,20 @@ const state = {
   expanded: new Set<number>(),
   editing: null as number | null,
   related: new Map<number, { similarity: number; pill: Pill }[]>(),
+  latency: 0,
+  /** Set right before a render that should play entry animations (new batch of rows). */
+  animate: false,
 };
 
 // ------------------------------------------------------------- helpers
 
-const fmtDate = (ms: number) =>
-  new Intl.DateTimeFormat("en", { day: "2-digit", month: "short", year: "2-digit" }).format(ms).toUpperCase();
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const fmtDate = (ms: number) => {
+  const d = new Date(ms);
+  return `${pad2(d.getDate())}·${pad2(d.getMonth() + 1)}·${String(d.getFullYear()).slice(2)}`;
+};
 const num = (id: number) => `#${String(id).padStart(4, "0")}`;
+const bigNum = (id: number) => String(id).padStart(3, "0");
 
 let toastTimer = 0;
 function toast(msg: string, kind: "ok" | "error" = "ok") {
@@ -122,25 +130,53 @@ function setQuery(q: string) {
 
 // ------------------------------------------------------------- render
 
+function meter(fraction: number): HTMLElement {
+  const on = Math.max(1, Math.min(5, Math.ceil(fraction * 5)));
+  const m = h("span", { class: "meter", "aria-hidden": "true" });
+  for (let k = 0; k < 5; k++) {
+    const seg = h("i", k < on ? { class: "on", style: `--k:${k}` } : {});
+    m.append(seg);
+  }
+  return m;
+}
+
+function renderGauge(p: Pill, hit?: Hit): HTMLElement {
+  const g = h("div", { class: "cell gauge" });
+  if (hit) {
+    const kind = hit.semantic != null && hit.lexical != null ? "hyb" : hit.semantic != null ? "sem" : "lex";
+    const val = hit.semantic != null ? hit.semantic.toFixed(2).replace(/^0/, "") : `#${hit.lexical ?? "–"}`;
+    // Absolute evidence, not relative-to-best (fused RRF scores are nearly flat):
+    // cosine mapped over bge-m3's useful band [0.40, 0.70], else lexical rank decay.
+    const strength =
+      hit.semantic != null ? (hit.semantic - 0.4) / 0.3 : hit.lexical != null ? 1 - (hit.lexical - 1) / 8 : 0.2;
+    g.append(
+      meter(Math.max(0, Math.min(1, strength))),
+      h("span", { class: "val" }, val),
+      h("span", { class: "kind", title: "sem = meaning match (cosine) · lex = word match (rank) · hyb = both" }, kind)
+    );
+  } else {
+    g.append(h("span", {}, p.tags[0] ? p.tags[0].slice(0, 8) : "—"), h("span", {}, `${p.body.length} ch`));
+    if (p.private) g.append(h("span", { class: "priv" }, "◼ private"));
+  }
+  return g;
+}
+
 function renderPill(p: Pill, opts: { hit?: Hit; featured?: boolean; label?: string } = {}): HTMLElement {
   const { hit, featured } = opts;
   const expanded = state.expanded.has(p.id);
   const cls = ["row", "pill", featured ? "featured" : "", p.private ? "private" : ""].filter(Boolean).join(" ");
 
-  const why: string[] = [];
-  if (hit?.semantic != null) why.push(`sem ${hit.semantic.toFixed(2)}`);
-  if (hit?.lexical != null) why.push(`lex #${hit.lexical}`);
-
-  const meta = h(
+  const idx = h(
     "div",
-    { class: "cell meta" },
+    { class: "cell idx" },
     opts.label ? h("span", { class: "label" }, opts.label) : null,
-    h("span", { class: "num" }, num(p.id)),
-    h("span", { class: "date" }, fmtDate(p.createdAt)),
-    why.length ? h("span", { class: "why", title: "why this matched: semantic cosine / lexical rank" }, why.join(" · ")) : null
+    h("span", { class: "num", "data-num": bigNum(p.id) }, bigNum(p.id)),
+    h("span", { class: "date" }, fmtDate(p.createdAt))
   );
 
-  if (state.editing === p.id) return h("article", { class: cls, "data-id": String(p.id) }, meta, renderEditor(p));
+  if (state.editing === p.id) {
+    return h("article", { class: cls, "data-id": String(p.id) }, idx, renderEditor(p), renderGauge(p));
+  }
 
   const content = h(
     "div",
@@ -166,7 +202,7 @@ function renderPill(p: Pill, opts: { hit?: Hit; featured?: boolean; label?: stri
     ),
     expanded ? renderRelated(p.id) : null
   );
-  return h("article", { class: cls, "data-id": String(p.id) }, meta, content);
+  return h("article", { class: cls, "data-id": String(p.id) }, idx, content, renderGauge(p, hit));
 }
 
 function renderRelated(id: number): HTMLElement {
@@ -243,47 +279,78 @@ function renderEditor(p: Pill): HTMLElement {
   );
 }
 
+function emptyRow(title: string, sub: string) {
+  return h(
+    "div",
+    { class: "row" },
+    h("div", { class: "cell label" }, "∅"),
+    h("div", { class: "cell empty" }, h("strong", {}, title), sub),
+    h("div", { class: "cell" })
+  );
+}
+
 function render() {
   const list = $("list");
-  const nodes: Node[] = [];
+  const nodes: HTMLElement[] = [];
 
   if (state.hits) {
     if (state.hits.length === 0) {
-      nodes.push(
-        h("div", { class: "row" }, h("div", { class: "cell label" }, "0"), h("div", { class: "cell empty" }, "Nothing matches. Try describing the idea instead of the words."))
-      );
+      nodes.push(emptyRow("No signal.", "Nothing matches. Describe the idea instead of the words."));
     }
     for (const hit of state.hits) nodes.push(renderPill(hit.pill, { hit }));
   } else {
     if (state.daily) nodes.push(renderPill(state.daily, { featured: true, label: "today" }));
     if (state.pills.length === 0) {
       nodes.push(
-        h(
-          "div",
-          { class: "row" },
-          h("div", { class: "cell label" }, "empty"),
-          h("div", { class: "cell empty" }, state.owner ? "No pills yet. Write the first one above." : "No pills yet.")
-        )
+        emptyRow("Empty reel.", state.owner ? "Write the first pill above, or bulk import your notebook below." : "No pills yet.")
       );
     }
     for (const p of state.pills) nodes.push(renderPill(p));
     if (state.next) {
       nodes.push(
-        h("div", { class: "row" }, h("div", { class: "cell" }), h("button", { class: "more", type: "button", onclick: loadMore }, "load older ↓"))
+        h(
+          "div",
+          { class: "row" },
+          h("div", { class: "cell label" }, "more"),
+          h("button", { class: "more", type: "button", onclick: loadMore }, "load older reels ↓"),
+          h("div", { class: "cell" })
+        )
       );
     }
   }
   list.replaceChildren(...nodes);
 
-  $("count").textContent = state.total ? `${state.total} pill${state.total === 1 ? "" : "s"}` : "";
-  const status = $("status");
-  status.replaceChildren(
-    state.hits
-      ? `${state.hits.length} · ${state.semantic ? "hybrid" : "lexical"}`
-      : (h("span", { class: "kbd" }, "/") as Node)
-  );
+  // Entry choreography only for fresh batches (boot, new search results, paging) —
+  // never for incidental re-renders like toggling an editor.
+  if (state.animate && !reducedMotion()) {
+    stagger(nodes);
+    nodes.slice(0, 14).forEach((n) => {
+      const el = n.querySelector<HTMLElement>(".num");
+      if (el?.dataset.num) scramble(el, el.dataset.num, 380);
+    });
+  }
+  state.animate = false;
 
-  for (const id of ["capture", "import-row", "logout", "logout-all"]) $(id).hidden = !state.owner;
+  const countText = state.total ? `${String(state.total).padStart(4, "0")} indexed` : "0000 indexed";
+  const count = $("count");
+  if (count.textContent !== countText) scramble(count, countText, 500);
+
+  const big = $("status-big");
+  const small = $("status-small");
+  if (state.hits) {
+    big.textContent = `${state.hits.length} hit${state.hits.length === 1 ? "" : "s"}`;
+    const ms = state.latency;
+    small.textContent = `${state.semantic ? "hyb" : "lex"} · ${ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s"}`;
+  } else {
+    big.replaceChildren(h("span", { class: "kbd" }, "/"));
+    small.textContent = "ready";
+  }
+  $("sb-hits").textContent = state.hits ? `${state.hits.length} hits` : `${state.total} pills`;
+  $("sb-engine").textContent = state.hits ? (state.semantic ? "hybrid" : "lexical") : "idle";
+
+  for (const id of ["import-row", "logout", "sb-owner"]) $(id).hidden = !state.owner;
+  // While searching, results sit directly under the query.
+  $("capture").hidden = !state.owner || state.hits !== null;
   $("notice").hidden = !(state.owner && state.unembedded > 0);
   $("notice-text").textContent = `${state.unembedded} pill${state.unembedded === 1 ? "" : "s"} not yet embedded — semantic search can't see ${state.unembedded === 1 ? "it" : "them"}.`;
 }
@@ -327,6 +394,12 @@ async function removePill(p: Pill) {
   if (!confirm(`Delete ${num(p.id)}?\n\n${p.body.slice(0, 200)}`)) return;
   try {
     await api(`/api/pills/${p.id}`, { method: "DELETE" });
+    flash("danger");
+    const row = document.querySelector(`.pill[data-id="${p.id}"]`);
+    if (row && !reducedMotion()) {
+      row.classList.add("leaving");
+      await new Promise((r) => setTimeout(r, 380));
+    }
     state.pills = state.pills.filter((x) => x.id !== p.id);
     if (state.hits) state.hits = state.hits.filter((x) => x.id !== p.id);
     if (state.daily?.id === p.id) state.daily = null;
@@ -373,12 +446,16 @@ async function loadMore() {
   state.pills.push(...pills);
   state.next = next;
   render();
+  // Animate only the newly appended rows.
+  const rows = [...document.querySelectorAll(".pill")].slice(-pills.length);
+  stagger(rows);
 }
 
 // ---------------------------------------------------------- search
 
 let searchTimer = 0;
 let searchCtl: AbortController | null = null;
+let lastSig = "";
 
 function onQuery() {
   const q = $<HTMLInputElement>("q").value;
@@ -388,7 +465,10 @@ function onQuery() {
   clearTimeout(searchTimer);
   if (!q.trim()) {
     searchCtl?.abort();
+    $("list").classList.remove("scanning");
+    if (state.hits) state.animate = true;
     state.hits = null;
+    lastSig = "";
     render();
     renderTags();
     return;
@@ -401,15 +481,25 @@ async function runSearch() {
   searchCtl?.abort();
   const ctl = (searchCtl = new AbortController());
   const q = state.query;
+  const list = $("list");
+  list.classList.add("scanning");
+  const t0 = performance.now();
   try {
     const res = await api<{ hits: Hit[]; semantic: boolean }>(`/api/search?q=${encodeURIComponent(q)}`, { signal: ctl.signal });
     if (q !== state.query) return; // stale
+    state.latency = Math.round(performance.now() - t0);
+    // Re-animate only when the result set actually changed (typing more letters often doesn't).
+    const sig = res.hits.map((x) => x.id).join(",");
+    state.animate = sig !== lastSig;
+    lastSig = sig;
     state.hits = res.hits;
     state.semantic = res.semantic;
     render();
     renderTags();
   } catch (e) {
     if ((e as Error).name !== "AbortError") toast((e as Error).message, "error");
+  } finally {
+    if (ctl === searchCtl) list.classList.remove("scanning");
   }
 }
 
@@ -424,7 +514,13 @@ function wireCapture() {
 
   // Drafts survive accidental tab closes — capture must never lose a thought.
   body.value = localStorage.getItem(DRAFT) || "";
-  body.addEventListener("input", () => localStorage.setItem(DRAFT, body.value));
+  const chars = $("c-chars");
+  const syncChars = () => (chars.textContent = `${body.value.length} / 2000`);
+  syncChars();
+  body.addEventListener("input", () => {
+    localStorage.setItem(DRAFT, body.value);
+    syncChars();
+  });
 
   priv.addEventListener("click", () => {
     const on = priv.getAttribute("aria-pressed") !== "true";
@@ -457,9 +553,13 @@ function wireCapture() {
       localStorage.removeItem(DRAFT);
       priv.setAttribute("aria-pressed", "false");
       priv.textContent = "public";
+      syncChars();
+      flash("cut");
       render();
+      const fresh = document.querySelector(`.pill[data-id="${pill.id}"]`);
+      if (fresh) stagger([fresh]);
       renderTags();
-      toast(`saved ${num(pill.id)}`);
+      toast(`cut · saved ${num(pill.id)}`);
       body.focus();
     } catch (err) {
       toast((err as Error).message, "error");
@@ -551,6 +651,7 @@ async function boot() {
       /* unknown id: fall back to the daily pill */
     }
   }
+  state.animate = true;
   render();
   renderTags();
 
@@ -561,8 +662,16 @@ async function boot() {
 function wireKeys() {
   document.addEventListener("keydown", (e) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      $("q").focus();
+      return;
+    }
     if (typing) {
-      if (e.key === "Escape" && e.target === $("q")) setQuery("");
+      if (e.key === "Escape") {
+        if (e.target === $("q")) setQuery("");
+        else (e.target as HTMLElement).blur();
+      }
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -576,6 +685,27 @@ function wireKeys() {
   });
 }
 
+/** vim-ish mode indicator: QUERY in search, INSERT in any text field, else NORMAL. */
+function wireModes() {
+  const mode = $("mode");
+  const set = () => {
+    const a = document.activeElement;
+    const m = a === $("q") ? "QUERY" : a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement ? "INSERT" : "NORMAL";
+    if (mode.dataset.mode !== m) {
+      mode.dataset.mode = m;
+      mode.textContent = m;
+    }
+  };
+  document.addEventListener("focusin", set);
+  document.addEventListener("focusout", () => setTimeout(set, 0));
+}
+
+const meReady = api<{ owner: boolean; total: number }>("/api/auth/me").then((m) => m.total).catch(() => null);
+bootFx(meReady);
+startTimecode($("sb-tc"));
+crosshair($("sb-xy"));
+$("sb-date").textContent = fmtDate(Date.now());
+wireModes();
 $("q").addEventListener("input", onQuery);
 wireCapture();
 wireOwnerTools();
