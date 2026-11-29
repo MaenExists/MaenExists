@@ -145,6 +145,7 @@ button {
 
 .brand::before {
   content: "";
+  flex-shrink: 0;
   width: 0.5rem;
   height: 0.5rem;
   background: var(--accent);
@@ -197,6 +198,12 @@ button {
   outline: none;
   font-size: 1.2rem;
   padding: 1.1rem var(--pad);
+}
+
+.search input::-webkit-search-cancel-button,
+.search input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .search input::placeholder {
@@ -651,7 +658,11 @@ mark {
     margin: 0;
   }
 
-  .search .status .kbd {
+  .search {
+    grid-template-columns: var(--rail) 1fr;
+  }
+
+  .search .status:has(.kbd) {
     display: none;
   }
 

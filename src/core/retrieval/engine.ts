@@ -78,6 +78,7 @@ const DENSE_TOP = 50;
 // those land at z ≈ 1.5–2.2 and the unrelated tail at z ≤ 1.2.
 const DENSE_MIN_Z = 0.5; // already backed by a lexical match: be generous
 const DENSE_ONLY_MIN_Z = 1.4; // meaning-only hits must stand out from the corpus
+const RELATED_MIN_Z = 1.5;
 const Z_MIN_CORPUS = 12; // below this the std estimate is unreliable -> skip gating
 // MMR: λ trades relevance vs redundancy. Redundancy only counts above a
 // near-duplicate threshold, so same-topic-but-different pills are never
@@ -455,17 +456,30 @@ export class PillIndex {
     return selected;
   }
 
-  /** Nearest neighbours of a pill — "you might also have written this". */
+  /**
+   * Nearest neighbours of a pill — "you might also have written this".
+   * Same idea as the dense gate: raw doc-doc cosines have a high, pill-
+   * dependent baseline, so a neighbour must stand out (z ≥ RELATED_MIN_Z)
+   * from this pill's similarity to the rest of the corpus.
+   */
   related(id: number, k = 3, filter?: (d: IndexDoc) => boolean): { id: number; similarity: number }[] {
     const self = this.docs.findIndex((d) => d.id === id);
     if (self === -1) return [];
-    const out: { id: number; similarity: number }[] = [];
+    const all: { id: number; similarity: number }[] = [];
     for (let i = 0; i < this.docs.length; i++) {
       if (i === self || (filter && !filter(this.docs[i]))) continue;
       const s = this.similarity(self, i);
-      if (s > 0) out.push({ id: this.docs[i].id, similarity: round(s) });
+      if (s > 0) all.push({ id: this.docs[i].id, similarity: s });
     }
-    return out.sort((a, b) => b.similarity - a.similarity).slice(0, k);
+    let out = all;
+    if (all.length >= Z_MIN_CORPUS) {
+      const { mean, std } = meanStd(all.map((x) => x.similarity));
+      if (std > 1e-9) out = all.filter((x) => (x.similarity - mean) / std >= RELATED_MIN_Z);
+    }
+    return out
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, k)
+      .map((x) => ({ id: x.id, similarity: round(x.similarity) }));
   }
 }
 
