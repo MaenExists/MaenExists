@@ -9,7 +9,7 @@ It continues the paper notebook "Some pills I like" as a digital system, reachab
 - **Smart retrieval:** find pills by what you have or what you need, even when you've forgotten the
   wording. Hybrid lexical + semantic search with explainable results.
 - **Lifetime durability:** D1 is the live store; the nightly export to git is the archive. Plain JSON, no lock-in.
-- **Owner-only writes:** one password and a secret `/gate`. Pills are public by default and can be private one by one.
+- **Owner-only writes:** one password and a secret `/write`. Pills are public by default and can be private one by one.
 
 ## Design
 - Same palette as before: dark by default, a single green accent (#00802b), Inter + JetBrains Mono.

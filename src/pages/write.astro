@@ -11,7 +11,7 @@ import { siteConfig } from "../data/site";
     <form id="gate" autocomplete="on">
       <div class="head">
         <a class="cell brand" href="/"><span class="rec"></span>{siteConfig.name}</a>
-        <span class="cell label">reel 00 · gate</span>
+        <span class="cell label">reel 00 · write</span>
       </div>
       <div class="title-card">
         <span class="label">restricted area</span>
@@ -30,7 +30,7 @@ import { siteConfig } from "../data/site";
     const err = document.getElementById("err")!;
     const go = document.getElementById("go") as HTMLButtonElement;
 
-    // Already in? Skip the gate.
+    // Already in? Skip the login.
     fetch("/api/auth/me")
       .then((r) => r.json())
       .then((d) => d.owner && location.replace("/"))

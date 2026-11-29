@@ -1,3 +1,3 @@
 User-agent: *
-Disallow: /gate
+Disallow: /write
 Disallow: /api/

@@ -6,7 +6,7 @@ what you need, even if you've forgotten the words.
 
 - **Stack:** Astro (static UI) · Cloudflare Pages Functions · D1 (SQLite) · Workers AI (`@cf/baai/bge-m3` embeddings)
 - **Visibility:** pills are public by default. Any pill can be marked private; private pills are visible only after login.
-- **Login:** `/gate` (not linked, noindexed). One owner, one password.
+- **Login:** `/write` (not linked, noindexed). One owner, one password.
 
 ## How retrieval works
 
