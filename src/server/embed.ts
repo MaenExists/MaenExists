@@ -41,11 +41,22 @@ export function extractVectors(res: unknown): number[][] | null {
   return null;
 }
 
-export async function embedMany(env: Env, texts: string[]): Promise<number[][] | null> {
+// A stalled model must never stall a save or a search: embeddings are optional.
+export const EMBED_TIMEOUT_MS = { one: 4000, batch: 15000 };
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`embedding timed out after ${ms}ms`)), ms))),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export async function embedMany(env: Env, texts: string[], timeoutMs = EMBED_TIMEOUT_MS.batch): Promise<number[][] | null> {
   const ai: AiBinding | undefined = env.AI;
   if (!ai || texts.length === 0) return null;
   try {
-    const vecs = extractVectors(await ai.run(modelOf(env), { text: texts }));
+    const vecs = extractVectors(await withTimeout(ai.run(modelOf(env), { text: texts }), timeoutMs));
     return vecs && vecs.length === texts.length ? vecs : null;
   } catch (err) {
     console.warn("embedding failed:", (err as Error)?.message);
@@ -54,7 +65,7 @@ export async function embedMany(env: Env, texts: string[]): Promise<number[][] |
 }
 
 export async function embedOne(env: Env, text: string): Promise<number[] | null> {
-  return (await embedMany(env, [text]))?.[0] ?? null;
+  return (await embedMany(env, [text], EMBED_TIMEOUT_MS.one))?.[0] ?? null;
 }
 
 // Per-isolate LRU for query embeddings: search-as-you-type re-sends the same

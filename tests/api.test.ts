@@ -23,9 +23,11 @@ const CONCEPTS: string[][] = [
 class FakeAI implements AiBinding {
   calls = 0;
   down = false;
+  hang = false;
   async run(_model: string, input: Record<string, unknown>) {
     this.calls++;
     if (this.down) throw new Error("AI unavailable");
+    if (this.hang) return new Promise(() => {}); // never resolves
     const texts = input.text as string[];
     return {
       shape: [texts.length, 16],
@@ -237,6 +239,18 @@ describe("search", () => {
     const res = await data(await call("GET", "/api/search?q=routine"));
     assert.equal(res.semantic, false);
     assert.equal(res.hits[0].pill.body, "Routine is freedom.");
+  });
+
+  it("a hanging model cannot stall saving or searching", async () => {
+    const cookie = await seed();
+    env.AI.hang = true;
+    const t0 = Date.now();
+    const created = await data(await call("POST", "/api/pills", { cookie, body: { body: "saved while the model hangs" } }));
+    assert.equal(created.embedded, false);
+    const res = await data(await call("GET", "/api/search?q=hangs"));
+    assert.equal(res.semantic, false);
+    assert.equal(res.hits[0].pill.body, "saved while the model hangs");
+    assert.ok(Date.now() - t0 < 10_000);
   });
 
   it("index cache invalidates on writes (corpus_version trigger)", async () => {
