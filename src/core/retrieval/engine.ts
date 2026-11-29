@@ -159,6 +159,7 @@ export class PillIndex {
   private readonly surfaces: string[] = []; // sorted, for prefix binary search
   private readonly surfaceStem = new Map<string, string>();
   private readonly surfaceGrams = new Map<string, string[]>();
+  private readonly stemSurface = new Map<string, Map<string, Set<number>>>(); // stem -> surface -> docs
 
   constructor(docs: IndexDoc[]) {
     this.docs = docs;
@@ -220,12 +221,18 @@ export class PillIndex {
     this.normBodies = docs.map((d) => normalize(`${d.body} ${d.source}`));
     this.tagSets = docs.map((d) => new Set(d.tags.map(normalizeTag)));
 
-    for (const d of docs) {
+    docs.forEach((d, i) => {
       for (const w of rawTokens(`${d.body} ${d.source} ${d.tags.join(" ")}`)) {
-        if (w.length < 3 || isStopword(w) || this.surfaceStem.has(w)) continue;
-        this.surfaceStem.set(w, stem(w));
+        if (w.length < 3 || isStopword(w)) continue;
+        let st = this.surfaceStem.get(w);
+        if (!st) this.surfaceStem.set(w, (st = stem(w)));
+        let forms = this.stemSurface.get(st);
+        if (!forms) this.stemSurface.set(st, (forms = new Map()));
+        let inDocs = forms.get(w);
+        if (!inDocs) forms.set(w, (inDocs = new Set()));
+        inDocs.add(i);
       }
-    }
+    });
     this.surfaces = [...this.surfaceStem.keys()].sort();
     for (const w of this.surfaces) {
       for (const g of new Set(this.grams(w))) {
@@ -469,10 +476,18 @@ export class PillIndex {
     return n;
   }
 
+  /** Docs (visible to the caller) that contain this exact surface word. */
+  private surfaceDf(w: string, allowed: (i: number) => boolean): number {
+    const inDocs = this.stemSurface.get(this.surfaceStem.get(w) ?? "")?.get(w);
+    let n = 0;
+    if (inDocs) for (const i of inDocs) if (allowed(i)) n++;
+    return n;
+  }
+
   private correctWord(word: string, allowed: (i: number) => boolean, typing: boolean): string | null {
     if (word.length < SPELL_MIN_LEN || /\p{N}/u.test(word) || isStopword(word)) return null;
     const wordStem = stem(word);
-    if (this.surfaceStem.has(word) && this.visibleDf(wordStem, allowed) > 0) return null; // known word
+    if (this.surfaceDf(word, allowed) > 0) return null; // known word
     // Stem known but the exact word isn't: either an inflection ("habits" when
     // pills say "habit") — fine as-is — or a typo the stemmer happened to fold
     // ("consistancy" -> "consist"). Lexical search already matches both; only
@@ -490,7 +505,7 @@ export class PillIndex {
         else hi = mid;
       }
       for (let i = lo; i < this.surfaces.length && this.surfaces[i].startsWith(word); i++) {
-        if (this.visibleDf(this.surfaceStem.get(this.surfaces[i])!, allowed) > 0) return null;
+        if (this.surfaceDf(this.surfaces[i], allowed) > 0) return null;
       }
     }
 
@@ -505,7 +520,7 @@ export class PillIndex {
       if (stemKnown && (this.surfaceStem.get(v) !== wordStem || v.startsWith(word) || word.startsWith(v))) continue;
       const d = editDistance(word, v, max);
       if (d > max || d > bestD) continue;
-      const df = this.visibleDf(this.surfaceStem.get(v)!, allowed);
+      const df = this.surfaceDf(v, allowed);
       if (df === 0) continue;
       if (d < bestD || df > bestDf || (df === bestDf && best !== null && v < best)) {
         best = v;
@@ -513,7 +528,40 @@ export class PillIndex {
         bestDf = df;
       }
     }
-    return best;
+    if (best || stemKnown) return best;
+
+    // Fallback at the stem level: "habbit" is 2 edits from the only surface
+    // form "habits", but its stem is 1 edit from "habit". Answer with that
+    // stem's most common surface form, so the embedder gets a real word.
+    const ws = wordStem;
+    if (ws.length < SPELL_MIN_LEN) return null;
+    const smax = ws.length >= SPELL_TWO_EDITS_LEN ? 2 : 1;
+    const stemCands = new Set<string>();
+    for (const g of this.grams(ws)) for (const v of this.gramIndex.get(g) || []) stemCands.add(v);
+    let bestStem: string | null = null;
+    let bestStemD = smax + 1;
+    let bestStemDf = 0;
+    for (const v of stemCands) {
+      if (Math.abs(v.length - ws.length) > smax || !this.stemSurface.has(v)) continue;
+      const d = editDistance(ws, v, smax);
+      if (d > smax || d > bestStemD) continue;
+      const df = this.visibleDf(v, allowed);
+      if (df === 0) continue;
+      if (d < bestStemD || df > bestStemDf) {
+        bestStem = v;
+        bestStemD = d;
+        bestStemDf = df;
+      }
+    }
+    if (!bestStem) return null;
+    // The surface form in the most visible docs (counting private ones would leak wording).
+    let form: string | null = null;
+    let formCount = 0;
+    for (const w of this.stemSurface.get(bestStem)!.keys()) {
+      const c = this.surfaceDf(w, allowed);
+      if (c > formCount) [form, formCount] = [w, c];
+    }
+    return form;
   }
 
   /** Highest raw cosine between a query vector and any allowed embedded doc (-1 if none). */

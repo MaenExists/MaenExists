@@ -278,3 +278,22 @@ describe("spell-correction vs inflections", () => {
     assert.equal(idx.suggest("consistancy ")?.query, "consistency ");
   });
 });
+
+describe("spell-correction at the stem level", () => {
+  it("'habbit' finds 'habits' via the stem when no surface form is close enough", () => {
+    const idx = new PillIndex([{ id: 1, body: "Good habits compound.", source: "", tags: [], vector: null }]);
+    assert.equal(idx.suggest("habbit ")?.query, "habits ");
+  });
+});
+
+describe("stem-level correction privacy", () => {
+  it("picks the surface form from visible docs only", () => {
+    const idx = new PillIndex([
+      { id: 1, body: "Good habits compound.", source: "", tags: [], vector: null },
+      { id: 2, body: "habit habit habit", source: "", tags: [], vector: null, secret: true } as IndexDoc,
+      { id: 3, body: "One habit at a time.", source: "", tags: [], vector: null, secret: true } as IndexDoc,
+    ]);
+    const pub = (d: IndexDoc) => !(d as IndexDoc & { secret?: boolean }).secret;
+    assert.equal(idx.suggest("habbit ", pub)?.query, "habits ");
+  });
+});
