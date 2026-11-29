@@ -7,13 +7,20 @@
  * and index terms land in different spaces and BM25 silently returns nothing.
  */
 
-// Kept deliberately small: pills are short, so aggressive stopword removal
-// would delete meaning ("not", "never", "no" are kept on purpose).
+// Standard English function words (Lucene/NLTK-style). Natural-language
+// queries ("tired all the time", "should I refactor") are full of these, and
+// in a small corpus every one of them has a high IDF — so they must go.
+// Negations are deliberately KEPT: "not", "no", "never", "nor" carry meaning.
 const STOPWORDS = new Set(
   (
-    "a an and are as at be been but by for from has have he her his i if in into is it its " +
-    "me my of on or our she so than that the their them then there these they this to was " +
-    "we were what when where which who will with you your yours do does did am"
+    "a about above after again all also am an and any are as at be because been before being below between " +
+    "both but by can could did do does doing down during each else ever every few for from further get gets " +
+    "got had has have having he her here hers herself him himself his how i if in into is it its itself just " +
+    "let me more most much must my myself now of off on once only or other ought our ours ourselves out over " +
+    "own same shall she should so some something such than that the their theirs them themselves then there " +
+    "these they this those through thus to too under until up upon us very was we were what whatever when " +
+    "where whether which while who whom whose why will with within without would yet you your yours yourself " +
+    "yourselves anything everything nothing anyone everyone someone im ive id youre dont doesnt didnt cant wont"
   ).split(" ")
 );
 

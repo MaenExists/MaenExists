@@ -145,6 +145,24 @@ describe("lexical retrieval", () => {
     assert.ok(ids("courage fear ").includes(11));
   });
 
+  it("filler words never drive matches (stopwords + coverage)", () => {
+    const fx = new PillIndex([
+      { id: 1, body: "Premature optimization is the root of all evil.", source: "", tags: [], vector: null },
+      { id: 2, body: "Time is the only non-renewable resource.", source: "", tags: [], vector: null },
+      { id: 3, body: "What a good man should be.", source: "", tags: [], vector: null },
+    ]);
+    assert.deepEqual(fx.search("tired all the time ").map((h) => h.id), [2]);
+    assert.deepEqual(fx.search("should I refactor before release ").map((h) => h.id), []);
+  });
+
+  it("coverage: matching more of the query's IDF mass ranks higher", () => {
+    const fx = new PillIndex([
+      { id: 1, body: "Sleep matters.", source: "", tags: [], vector: null },
+      { id: 2, body: "Sleep and walking both fix energy.", source: "", tags: [], vector: null },
+    ]);
+    assert.equal(fx.search("walking energy sleep ")[0].id, 2);
+  });
+
   it("returns nothing for empty / pure-stopword queries", () => {
     assert.deepEqual(ids(""), []);
     assert.deepEqual(ids("the and of "), []);
@@ -160,6 +178,11 @@ describe("hybrid retrieval", () => {
     const top3 = hits.slice(0, 3).map((h) => h.id);
     assert.ok(top3.every((id) => [1, 2, 7].includes(id)), `got ${top3}`);
     assert.ok(hits.every((h) => h.lexical === null && h.semantic !== null));
+  });
+
+  it("absolute dense floor rejects queries that match nothing", () => {
+    const hits = idx.search("quarks ", { queryVector: concept(1, 1, 77), denseFloor: 0.999 });
+    assert.deepEqual(hits, []);
   });
 
   it("z-gating drops unrelated concepts", () => {

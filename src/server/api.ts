@@ -25,7 +25,7 @@ import {
   validateSession,
   verifyPassword,
 } from "./auth.ts";
-import { embedMany, embedOne, embedQuery, embeddingText, modelOf } from "./embed.ts";
+import { DENSE_FLOORS, embedMany, embedOne, embedQuery, embeddingText, modelOf } from "./embed.ts";
 import {
   countPills,
   createPill,
@@ -153,6 +153,7 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       const hits = corpus.index.search(q, {
         limit,
         queryVector,
+        denseFloor: DENSE_FLOORS[modelOf(env)],
         filter: (d) => visible(corpus.byId.get(d.id)),
       });
       return json({

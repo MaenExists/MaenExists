@@ -34,6 +34,11 @@ export interface IndexDoc {
 
 export interface SearchOptions {
   limit?: number;
+  /**
+   * Absolute similarity floor for dense hits. Model-specific (raw cosine
+   * scales differ per model), so the caller supplies it; see DENSE_FLOORS.
+   */
+  denseFloor?: number;
   /** Return only docs for which this is true (used for public/private visibility). */
   filter?: (doc: IndexDoc) => boolean;
   /** Query embedding (any float vector, same model as docs). Omit for lexical-only. */
@@ -63,13 +68,16 @@ const FUZZY_MIN_LEN = 4;
 const PREFIX_WEIGHT = 0.85;
 const MAX_EXPANSIONS = 6;
 const PHRASE_BOOST = 1.6;
+const COVERAGE_GAMMA = 1.5; // >1: partial matches decay faster than linearly
 
 const RRF_K = 60;
 const W_LEXICAL = 1.0;
 const W_DENSE = 1.0;
 const DENSE_TOP = 50;
-const DENSE_MIN_Z = 1.0; // ≈ top 16% of a normal distribution
-const DENSE_ONLY_MIN_Z = 2.0; // dense-only hits must be clearly exceptional
+// z-gates, calibrated on real bge-m3 output: for a query with relevant pills,
+// those land at z ≈ 1.5–2.2 and the unrelated tail at z ≤ 1.2.
+const DENSE_MIN_Z = 0.5; // already backed by a lexical match: be generous
+const DENSE_ONLY_MIN_Z = 1.4; // meaning-only hits must stand out from the corpus
 const Z_MIN_CORPUS = 12; // below this the std estimate is unreliable -> skip gating
 // MMR: λ trades relevance vs redundancy. Redundancy only counts above a
 // near-duplicate threshold, so same-topic-but-different pills are never
@@ -257,8 +265,17 @@ export class PillIndex {
     // If the last token is being typed, its stem may not exist yet — expand by raw prefix too.
     const lastTerm = pq.terms[pq.terms.length - 1];
 
+    // Query-side IDF mass: unknown terms get the maximum possible IDF, since a
+    // word the corpus has never seen is maximally specific.
+    const maxIdf = Math.log(1 + (this.docs.length + 0.5) / 0.5);
+    const termMass = new Map<string, number>();
+    const covered = new Map<number, number>();
+
     for (const qt of terms) {
       const exp = this.expand(qt, qt === lastTerm ? pq.prefix : null);
+      let mass = 0;
+      for (const v of exp.keys()) mass = Math.max(mass, this.idf.get(v) || 0);
+      termMass.set(qt, exp.size ? mass : maxIdf);
       const best = new Map<number, { s: number; term: string }>();
       for (const [v, weight] of exp) {
         const idf = this.idf.get(v) || 0;
@@ -271,10 +288,21 @@ export class PillIndex {
       }
       for (const [doc, { s, term }] of best) {
         scores.set(doc, (scores.get(doc) || 0) + s);
+        covered.set(doc, (covered.get(doc) || 0) + termMass.get(qt)!);
         let m = matched.get(doc);
         if (!m) matched.set(doc, (m = new Set()));
         m.add(term);
       }
+    }
+
+    // Coverage: share of the query's IDF mass this doc matched. One common
+    // word out of four must not outrank a doc that matches the meaning.
+    const totalMass = [...termMass.values()].reduce((a, b) => a + b, 0) || 1;
+    const coverage = new Map<number, number>();
+    for (const [doc, s] of scores) {
+      const cov = Math.min(1, (covered.get(doc) || 0) / totalMass);
+      coverage.set(doc, cov);
+      scores.set(doc, s * Math.pow(cov, COVERAGE_GAMMA));
     }
 
     // Quoted phrases are hard constraints; an unquoted multi-word query that
@@ -288,11 +316,11 @@ export class PillIndex {
       }
       if (pq.phrases.length > 0 || (verbatim && body.includes(verbatim))) scores.set(doc, s * PHRASE_BOOST);
     }
-    return { scores, matched };
+    return { scores, matched, coverage };
   }
 
   /** Dense ranking with per-query z-score gating. Returns docIndex -> cosine (only survivors). */
-  dense(qv: Vec, allowed: (i: number) => boolean, hasLexical: Set<number>): Map<number, number> {
+  dense(qv: Vec, allowed: (i: number) => boolean, hasLexical: Set<number>, floor = -1): Map<number, number> {
     const qn = norm(qv);
     const cands: { i: number; c: number }[] = [];
     const all: number[] = [];
@@ -310,6 +338,7 @@ export class PillIndex {
     const { mean, std } = meanStd(all);
     const out = new Map<number, number>();
     for (const { i, c } of cands.slice(0, DENSE_TOP)) {
+      if (c < floor) continue;
       if (gate && std > 1e-9) {
         const z = (c - mean) / std;
         const minZ = hasLexical.has(i) ? DENSE_MIN_Z : DENSE_ONLY_MIN_Z;
@@ -341,7 +370,7 @@ export class PillIndex {
       return hits.sort((a, b) => b.id - a.id).slice(0, limit);
     }
 
-    const { scores, matched } = this.lexical(pq, allowed);
+    const { scores, matched, coverage } = this.lexical(pq, allowed);
     const lexRanked = [...scores].sort((a, b) => b[1] - a[1]);
     const lexRank = new Map<number, number>();
     lexRanked.forEach(([doc], r) => lexRank.set(doc, r + 1));
@@ -349,14 +378,15 @@ export class PillIndex {
     // Phrase queries are exact by intent: don't let semantics add fuzzy extras.
     const denseScores =
       opts.queryVector && pq.phrases.length === 0
-        ? this.dense(opts.queryVector, allowed, new Set(scores.keys()))
+        ? this.dense(opts.queryVector, allowed, new Set(scores.keys()), opts.denseFloor)
         : new Map<number, number>();
     const denseRank = new Map<number, number>();
     [...denseScores].sort((a, b) => b[1] - a[1]).forEach(([doc], r) => denseRank.set(doc, r + 1));
 
-    // Weighted Reciprocal Rank Fusion.
+    // Weighted Reciprocal Rank Fusion. The lexical vote is additionally scaled
+    // by coverage: a rank-1 match on one filler-ish word is weak evidence.
     const fused = new Map<number, number>();
-    for (const [doc, r] of lexRank) fused.set(doc, W_LEXICAL / (RRF_K + r));
+    for (const [doc, r] of lexRank) fused.set(doc, (W_LEXICAL * (coverage.get(doc) ?? 1)) / (RRF_K + r));
     for (const [doc, r] of denseRank) fused.set(doc, (fused.get(doc) || 0) + W_DENSE / (RRF_K + r));
 
     const ranked = [...fused].sort((a, b) => b[1] - a[1]);

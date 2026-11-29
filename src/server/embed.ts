@@ -13,6 +13,13 @@ export const DEFAULT_EMBED_MODEL = "@cf/baai/bge-m3";
 
 export const modelOf = (env: Env) => env.EMBED_MODEL || DEFAULT_EMBED_MODEL;
 
+/**
+ * Absolute raw-cosine floor per model, measured on real data. For bge-m3,
+ * queries with no relevant pill top out ≈ 0.34; true matches start ≈ 0.48.
+ * Unknown models get no floor (z-gating still applies).
+ */
+export const DENSE_FLOORS: Record<string, number> = { "@cf/baai/bge-m3": 0.42 };
+
 /** The text we embed for a pill: body plus its context. */
 export function embeddingText(p: { body: string; source?: string; tags?: string[] }): string {
   let t = p.body;
