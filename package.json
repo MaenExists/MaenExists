@@ -1,19 +1,24 @@
 {
   "name": "maenexists",
   "version": "1.0.0",
-  "description": "MaenExists: a personal blog built with Astro, Markdown, Cloudflare Pages, and plain CSS.",
+  "description": "MaenExists: a personal store of pills \u2014 short, dense ideas \u2014 with hybrid semantic search.",
   "scripts": {
     "dev": "astro dev",
-    "start": "astro dev",
+    "dev:api": "astro build && wrangler pages dev --port 8788",
     "build": "astro build",
-    "preview": "astro preview",
-    "test": "node ./scripts/test-admin.mjs",
-    "new:post": "node ./scripts/new-post.mjs"
+    "preview": "wrangler pages dev",
+    "test": "node --test \"tests/*.test.ts\"",
+    "hash-password": "node scripts/hash-password.ts",
+    "db:migrate:local": "wrangler d1 migrations apply maenexists --local",
+    "db:migrate": "wrangler d1 migrations apply maenexists --remote",
+    "deploy": "astro build && wrangler pages deploy"
   },
   "keywords": [
     "astro",
-    "blog",
-    "cloudflare-pages"
+    "cloudflare-pages",
+    "d1",
+    "semantic-search",
+    "notes"
   ],
   "author": "MaenExists",
   "license": "MIT",

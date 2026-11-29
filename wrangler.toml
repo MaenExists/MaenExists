@@ -1,0 +1,15 @@
+# Cloudflare Pages config (wrangler >= 3.45). Bindings declared here apply to
+# both `wrangler pages dev` and production deploys.
+name = "maenexists"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "maenexists"
+# Replace with the id printed by: npx wrangler d1 create maenexists
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[ai]
+binding = "AI"

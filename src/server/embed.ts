@@ -1,0 +1,79 @@
+/**
+ * Embeddings via Workers AI.
+ *
+ * Embeddings are an enhancement, never a dependency: if AI is unavailable
+ * (local dev without login, quota, outage) we return null, the pill is saved
+ * anyway, and /api/reindex backfills it later. Lexical search keeps working.
+ */
+
+import type { AiBinding, Env } from "./types.ts";
+
+// bge-m3: multilingual, 1024 dims, handles short and long text well.
+export const DEFAULT_EMBED_MODEL = "@cf/baai/bge-m3";
+
+export const modelOf = (env: Env) => env.EMBED_MODEL || DEFAULT_EMBED_MODEL;
+
+/** The text we embed for a pill: body plus its context. */
+export function embeddingText(p: { body: string; source?: string; tags?: string[] }): string {
+  let t = p.body;
+  if (p.source) t += `\n— ${p.source}`;
+  if (p.tags && p.tags.length) t += `\n${p.tags.map((x) => `#${x}`).join(" ")}`;
+  return t;
+}
+
+/**
+ * Workers AI embedding models don't agree on an output shape. Seen in the wild:
+ *   { data: number[][] }                         (bge family)
+ *   { response: number[][] }                     (newer schema)
+ *   { data: [{ embedding: number[] }, ...] }     (OpenAI-style, embeddinggemma)
+ */
+export function extractVectors(res: unknown): number[][] | null {
+  if (!res || typeof res !== "object") return null;
+  const r = res as Record<string, unknown>;
+  for (const key of ["data", "response"]) {
+    const v = r[key];
+    if (!Array.isArray(v) || v.length === 0) continue;
+    if (Array.isArray(v[0])) return v as number[][];
+    if (v[0] && typeof v[0] === "object" && Array.isArray((v[0] as { embedding?: unknown }).embedding)) {
+      return (v as { embedding: number[] }[]).map((x) => x.embedding);
+    }
+  }
+  return null;
+}
+
+export async function embedMany(env: Env, texts: string[]): Promise<number[][] | null> {
+  const ai: AiBinding | undefined = env.AI;
+  if (!ai || texts.length === 0) return null;
+  try {
+    const vecs = extractVectors(await ai.run(modelOf(env), { text: texts }));
+    return vecs && vecs.length === texts.length ? vecs : null;
+  } catch (err) {
+    console.warn("embedding failed:", (err as Error)?.message);
+    return null;
+  }
+}
+
+export async function embedOne(env: Env, text: string): Promise<number[] | null> {
+  return (await embedMany(env, [text]))?.[0] ?? null;
+}
+
+// Per-isolate LRU for query embeddings: search-as-you-type re-sends the same
+// prefixes constantly (backspace, retyping) — no need to pay the model each time.
+const queryCache = new Map<string, number[]>();
+const QUERY_CACHE_MAX = 256;
+
+export async function embedQuery(env: Env, q: string): Promise<number[] | null> {
+  const key = `${modelOf(env)}\u0000${q.trim().toLowerCase()}`;
+  const hit = queryCache.get(key);
+  if (hit) {
+    queryCache.delete(key);
+    queryCache.set(key, hit); // refresh recency
+    return hit;
+  }
+  const v = await embedOne(env, q);
+  if (v) {
+    queryCache.set(key, v);
+    if (queryCache.size > QUERY_CACHE_MAX) queryCache.delete(queryCache.keys().next().value!);
+  }
+  return v;
+}
