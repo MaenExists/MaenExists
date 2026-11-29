@@ -372,3 +372,12 @@ describe("search spell-correction", () => {
     assert.equal((await search("xylophonik", cookie)).corrected?.query, "xylophonic");
   });
 });
+
+describe("search spell-correction opt-out", () => {
+  it("raw=1 searches exactly what was typed", async () => {
+    const cookie = await login();
+    await call("POST", "/api/pills", { cookie, body: { body: "Routine is freedom." } });
+    const res = await data(await call("GET", "/api/search?raw=1&q=" + encodeURIComponent("routinee")));
+    assert.equal(res.corrected, null);
+  });
+});

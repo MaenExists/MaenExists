@@ -157,7 +157,9 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       // ("consistancy") or a real word that just isn't in any pill ("lazy" —
       // one edit from "lady"). Text alone can't tell them apart, so embed both
       // in one call and keep whichever lands closer to an actual pill.
-      const suggestion = needsVector ? corpus.index.suggest(q, filter) : null;
+      // raw=1: the user clicked "search exactly what I typed".
+      const raw = url.searchParams.get("raw") === "1";
+      const suggestion = needsVector && !raw ? corpus.index.suggest(q, filter) : null;
       let effective = q;
       let corrected: typeof suggestion = null;
       let queryVector: number[] | null = null;

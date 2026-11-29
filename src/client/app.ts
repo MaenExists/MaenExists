@@ -74,6 +74,10 @@ const state = {
   query: "",
   hits: null as Hit[] | null,
   semantic: false,
+  /** Server-side spell-correction applied to the current query, if any. */
+  corrected: null as { query: string; corrections: { from: string; to: string }[] } | null,
+  /** User opted out of correction for the current query. */
+  raw: false,
   expanded: new Set<number>(),
   editing: null as number | null,
   related: new Map<number, { similarity: number; pill: Pill }[]>(),
@@ -345,6 +349,12 @@ function render() {
     big.replaceChildren(h("span", { class: "kbd" }, "/"));
     small.textContent = "ready";
   }
+  const fix = state.hits ? state.corrected : null;
+  $("fix-row").hidden = !fix;
+  if (fix) {
+    $("fix-to").textContent = fix.corrections.map((c) => c.to).join(" ");
+    $("fix-raw").textContent = `search “${fix.corrections.map((c) => c.from).join(" ")}” instead`;
+  }
   $("sb-hits").textContent = state.hits ? `${state.hits.length} hits` : `${state.total} pills`;
   $("sb-engine").textContent = state.hits ? (state.semantic ? "hybrid" : "lexical") : "idle";
 
@@ -459,6 +469,7 @@ let lastSig = "";
 
 function onQuery() {
   const q = $<HTMLInputElement>("q").value;
+  if (q !== state.query) state.raw = false; // a new query gets correction again
   state.query = q;
   const url = q.trim() ? `?q=${encodeURIComponent(q)}` : location.pathname;
   history.replaceState(null, "", url);
@@ -468,6 +479,7 @@ function onQuery() {
     $("list").classList.remove("scanning");
     if (state.hits) state.animate = true;
     state.hits = null;
+    state.corrected = null;
     lastSig = "";
     render();
     renderTags();
@@ -485,7 +497,10 @@ async function runSearch() {
   list.classList.add("scanning");
   const t0 = performance.now();
   try {
-    const res = await api<{ hits: Hit[]; semantic: boolean }>(`/api/search?q=${encodeURIComponent(q)}`, { signal: ctl.signal });
+    const res = await api<{ hits: Hit[]; semantic: boolean; corrected: typeof state.corrected }>(
+      `/api/search?q=${encodeURIComponent(q)}${state.raw ? "&raw=1" : ""}`,
+      { signal: ctl.signal }
+    );
     if (q !== state.query) return; // stale
     state.latency = Math.round(performance.now() - t0);
     // Re-animate only when the result set actually changed (typing more letters often doesn't).
@@ -494,6 +509,7 @@ async function runSearch() {
     lastSig = sig;
     state.hits = res.hits;
     state.semantic = res.semantic;
+    state.corrected = res.corrected ?? null;
     render();
     renderTags();
   } catch (e) {
@@ -583,6 +599,11 @@ async function reindexAll(onProgress?: (remaining: number) => void) {
 }
 
 function wireOwnerTools() {
+  $("fix-raw").addEventListener("click", () => {
+    state.raw = true;
+    runSearch();
+  });
+
   $("reindex").addEventListener("click", async () => {
     try {
       await reindexAll((n) => ($("notice-text").textContent = `embedding… ${n} left`));
