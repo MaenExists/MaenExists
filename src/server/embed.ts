@@ -80,18 +80,34 @@ export async function embedOne(env: Env, text: string): Promise<number[] | null>
 const queryCache = new Map<string, number[]>();
 const QUERY_CACHE_MAX = 256;
 
+const cacheKey = (env: Env, q: string) => `${modelOf(env)}\u0000${q.trim().toLowerCase()}`;
+
+function remember(key: string, v: number[]) {
+  queryCache.delete(key);
+  queryCache.set(key, v); // (re)insert = most recent
+  if (queryCache.size > QUERY_CACHE_MAX) queryCache.delete(queryCache.keys().next().value!);
+}
+
+/**
+ * Embed several queries; cached ones are free, the rest go in ONE model call
+ * (spell-correction embeds the typed and the corrected query side by side).
+ * Returns one entry per text, null where embedding failed.
+ */
+export async function embedQueries(env: Env, texts: string[]): Promise<(number[] | null)[]> {
+  const keys = texts.map((t) => cacheKey(env, t));
+  const out: (number[] | null)[] = keys.map((k) => queryCache.get(k) ?? null);
+  const missing = [...new Set(keys.filter((_, i) => !out[i]))];
+  if (missing.length) {
+    const vecs = await embedMany(env, missing.map((k) => texts[keys.indexOf(k)]), EMBED_TIMEOUT_MS.one);
+    if (vecs) missing.forEach((k, i) => remember(k, vecs[i]));
+  }
+  return keys.map((k) => {
+    const v = queryCache.get(k) ?? null;
+    if (v) remember(k, v);
+    return v;
+  });
+}
+
 export async function embedQuery(env: Env, q: string): Promise<number[] | null> {
-  const key = `${modelOf(env)}\u0000${q.trim().toLowerCase()}`;
-  const hit = queryCache.get(key);
-  if (hit) {
-    queryCache.delete(key);
-    queryCache.set(key, hit); // refresh recency
-    return hit;
-  }
-  const v = await embedOne(env, q);
-  if (v) {
-    queryCache.set(key, v);
-    if (queryCache.size > QUERY_CACHE_MAX) queryCache.delete(queryCache.keys().next().value!);
-  }
-  return v;
+  return (await embedQueries(env, [q]))[0];
 }

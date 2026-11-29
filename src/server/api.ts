@@ -25,7 +25,7 @@ import {
   validateSession,
   verifyPassword,
 } from "./auth.ts";
-import { DENSE_FLOORS, embedMany, embedOne, embedQuery, embeddingText, modelOf } from "./embed.ts";
+import { DENSE_FLOORS, embedMany, embedOne, embedQueries, embeddingText, modelOf } from "./embed.ts";
 import {
   countPills,
   createPill,
@@ -42,6 +42,8 @@ import {
 import type { Env, Pill } from "./types.ts";
 
 const MAX_IMPORT = 500;
+// Corrected query must beat the typed one by this much raw cosine to be used.
+const SPELL_MARGIN = 0.02;
 const REINDEX_BATCH = 25;
 
 function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -149,15 +151,38 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       const corpus = await loadCorpus(db);
       // Pure tag / phrase queries are exact by intent; skip the model call.
       const needsVector = /[\p{L}\p{N}]/u.test(q.replace(/"[^"]*"/g, "").replace(/#[\p{L}\p{N}_-]+/gu, ""));
-      const queryVector = needsVector ? await embedQuery(env, q) : null;
-      const hits = corpus.index.search(q, {
+      const filter = (d: { id: number }) => visible(corpus.byId.get(d.id));
+
+      // Spell-correction. A word the corpus doesn't know may be a typo
+      // ("consistancy") or a real word that just isn't in any pill ("lazy" —
+      // one edit from "lady"). Text alone can't tell them apart, so embed both
+      // in one call and keep whichever lands closer to an actual pill.
+      const suggestion = needsVector ? corpus.index.suggest(q, filter) : null;
+      let effective = q;
+      let corrected: typeof suggestion = null;
+      let queryVector: number[] | null = null;
+      if (needsVector) {
+        const [orig, fixed] = await embedQueries(env, suggestion ? [q, suggestion.query] : [q]);
+        queryVector = orig;
+        // Need BOTH vectors to judge: with only the corrected one cached (model
+        // down), we'd "correct" every unknown word unchallenged.
+        if (suggestion && orig && fixed) {
+          if (corpus.index.topCosine(fixed, filter) > corpus.index.topCosine(orig, filter) + SPELL_MARGIN) {
+            queryVector = fixed;
+            effective = suggestion.query;
+            corrected = suggestion;
+          }
+        }
+      }
+      const hits = corpus.index.search(effective, {
         limit,
         queryVector,
         denseFloor: DENSE_FLOORS[modelOf(env)],
-        filter: (d) => visible(corpus.byId.get(d.id)),
+        filter,
       });
       return json({
         semantic: Boolean(queryVector),
+        corrected,
         hits: hits.map((h) => ({ ...h, pill: corpus.byId.get(h.id) })),
       });
     }

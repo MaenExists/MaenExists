@@ -329,3 +329,46 @@ describe("embedding response shapes", () => {
     assert.equal(extractVectors({ nope: 1 }), null);
   });
 });
+
+describe("search spell-correction", () => {
+  async function seed() {
+    const cookie = await login();
+    for (const body of ["Routine is freedom.", "Do the thing you are afraid of.", "The lady was brave."]) {
+      await call("POST", "/api/pills", { cookie, body: { body } });
+    }
+    return cookie;
+  }
+  const search = async (q: string, cookie?: string) =>
+    data(await call("GET", "/api/search?q=" + encodeURIComponent(q), { cookie }));
+
+  it("a typo is corrected when the corrected query lands closer to a pill", async () => {
+    await seed();
+    const calls = env.AI.calls;
+    const res = await search("routinne");
+    assert.deepEqual(res.corrected, { query: "routine", corrections: [{ from: "routinne", to: "routine" }] });
+    assert.equal(res.hits[0].pill.body, "Routine is freedom.");
+    assert.equal(env.AI.calls - calls, 1, "both queries go in ONE model call");
+  });
+
+  it("a real word that just isn't in the corpus is not forced into a neighbour ('lazy' ≠ 'lady')", async () => {
+    await seed();
+    const res = await search("lazy");
+    assert.equal(res.corrected, null);
+    assert.equal(res.hits[0].pill.body, "Routine is freedom.");
+  });
+
+  it("no correction without the model: can't verify it, so keep what was typed", async () => {
+    await seed();
+    env.AI.down = true;
+    const res = await search("rouitne"); // not "routinne": the query LRU is per-module and would answer
+    assert.equal(res.semantic, false);
+    assert.equal(res.corrected, null);
+  });
+
+  it("private pills never feed suggestions to visitors", async () => {
+    const cookie = await seed();
+    await call("POST", "/api/pills", { cookie, body: { body: "Xylophonic secrets.", private: true } });
+    assert.equal((await search("xylophonik")).corrected, null);
+    assert.equal((await search("xylophonik", cookie)).corrected?.query, "xylophonic");
+  });
+});
