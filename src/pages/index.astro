@@ -1,77 +1,83 @@
 ---
-import { getCollection, getEntry, render } from "astro:content";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { siteConfig } from "../data/site";
-import { formatPostDate, getPostSlug, getReadingTime, isPublishedPost, sortPosts } from "../lib/blog";
-
-const entries = sortPosts(await getCollection("blog", isPublishedPost));
-const homeEntry = await getEntry("site", "home");
-
-if (!homeEntry) {
-  throw new Error("Missing site content: contents/site/home.md");
-}
-
-const { Content: HomeContent } = await render(homeEntry);
 ---
 
-<BaseLayout title={siteConfig.name} description={homeEntry.data.description}>
-  <div class="shell">
-    <header class="topbar">
-      <a class="brand" href="/">{siteConfig.name}</a>
-      <nav class="topbar-actions" aria-label="Primary">
-        <a class="nav-link" href="#posts">Posts</a>
-        <a class="nav-link" href="/about/">About</a>
-        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle color theme">
-          Theme
-        </button>
-      </nav>
+<BaseLayout>
+  <div class="frame">
+    <header class="row topbar">
+      <a class="cell brand" href="/">{siteConfig.name}</a>
+      <div class="cell title">
+        <span>{siteConfig.title}</span>
+        <span class="count" id="count"></span>
+      </div>
+      <button class="cell bar-btn" type="button" data-theme-toggle aria-label="Toggle theme">light</button>
+      <button class="cell bar-btn" type="button" id="logout" hidden>exit</button>
     </header>
 
-    <main>
-      <section class="home-intro" aria-labelledby="home-intro-title">
-        <h1 id="home-intro-title">{homeEntry.data.title}</h1>
-        {homeEntry.data.tagline && <p class="intro-copy">{homeEntry.data.tagline}</p>}
-        <div class="intro-support">
-          <HomeContent />
+    <div class="row search" role="search">
+      <label class="cell label" for="q">Query</label>
+      <input
+        id="q"
+        type="search"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="what you have, or what you need…"
+        aria-describedby="status"
+      />
+      <div class="cell status label" id="status"><span class="kbd">/</span></div>
+    </div>
+
+    <div class="row tags-row" id="tags-row" hidden>
+      <div class="cell label">Tags</div>
+      <div class="tag-strip" id="tags"></div>
+    </div>
+
+    <section class="row capture" id="capture" hidden aria-label="New pill">
+      <div class="cell label">New<br /><span class="kbd">n</span></div>
+      <form id="capture-form">
+        <textarea id="c-body" name="body" placeholder="A pill. One or two sentences that carry the whole idea." maxlength="2000" required></textarea>
+        <div class="capture-meta">
+          <input id="c-source" name="source" placeholder="source — who / where" maxlength="200" />
+          <input id="c-tags" name="tags" placeholder="tags, comma separated" />
+          <button type="button" class="toggle" id="c-private" aria-pressed="false">public</button>
+          <button type="submit" class="save" id="c-save">save ⌘↵</button>
         </div>
-      </section>
+      </form>
+    </section>
 
-      <hr class="divider" />
+    <div class="row notice" id="notice" hidden>
+      <div class="cell label">Index</div>
+      <div class="cell"><span id="notice-text"></span><button class="link-btn" id="reindex" type="button">embed now</button></div>
+    </div>
 
-      <section class="stream" id="posts" aria-labelledby="posts-heading">
-        <div class="section-heading">
-          <p class="eyebrow">Posts</p>
-          <h2 id="posts-heading">Latest writing</h2>
-        </div>
+    <main id="list" aria-live="polite"></main>
 
-        {
-          entries.length > 0 ? (
-            <ul class="post-list">
-              {entries.map((entry) => (
-                <li class="post-item">
-                  <a class="post-link" href={`/posts/${getPostSlug(entry)}/`}>
-                    <div class="post-row">
-                      <div class="post-copy">
-                        <h3>{entry.data.title}</h3>
-                        <p class="post-summary">{entry.data.description}</p>
-                        <p class="post-metadata">
-                          <time datetime={entry.data.publishedAt.toISOString()}>
-                            {formatPostDate(entry.data.publishedAt)}
-                          </time>
-                          <span aria-hidden="true">•</span>
-                          <span>{getReadingTime(entry.body)}</span>
-                        </p>
-                      </div>
-                    </div>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p class="empty-state">No published posts yet.</p>
-          )
-        }
-      </section>
-    </main>
+    <section class="row" id="import-row" hidden>
+      <div class="cell label">Import</div>
+      <div class="cell import">
+        <details>
+          <summary>bulk import from your notebook</summary>
+          <p class="hint">
+            One pill per paragraph (separate with a blank line). Optional last lines: <code>— source</code> and <code>#tag #tag</code>.
+          </p>
+          <textarea id="import-text" spellcheck="false"></textarea>
+          <button class="link-btn" id="import-go" type="button">import</button>
+          <span class="hint" id="import-status"></span>
+        </details>
+      </div>
+    </section>
+
+    <div class="spacer" aria-hidden="true"><div></div><div></div></div>
+
+    <footer class="row footer">
+      <div class="cell">©{new Date().getFullYear()}</div>
+      <div class="cell" id="footer-left">pills: short, dense, effective</div>
+      <div class="cell"><button id="logout-all" class="bar-btn" type="button" hidden>exit everywhere</button></div>
+    </footer>
   </div>
+
+  <script>
+    import "../client/app.ts";
+  </script>
 </BaseLayout>

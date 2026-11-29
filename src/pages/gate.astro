@@ -1,0 +1,57 @@
+---
+// The owner's login. Not linked anywhere and noindexed — but the obscurity is
+// only a courtesy; the actual lock is the PBKDF2 password + rate limiter.
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { siteConfig } from "../data/site";
+---
+
+<BaseLayout title={siteConfig.name} noindex>
+  <main class="gate">
+    <form id="gate" autocomplete="on">
+      <div class="head">
+        <a class="cell brand" href="/">{siteConfig.name}</a>
+        <span class="cell label">gate</span>
+      </div>
+      <input type="text" name="username" value="maen" autocomplete="username" hidden />
+      <input id="pw" type="password" name="password" placeholder="password" autocomplete="current-password" required autofocus />
+      <p class="cell error" id="err" role="alert" hidden></p>
+      <button type="submit" id="go">enter →</button>
+    </form>
+  </main>
+
+  <script>
+    const form = document.getElementById("gate") as HTMLFormElement;
+    const pw = document.getElementById("pw") as HTMLInputElement;
+    const err = document.getElementById("err")!;
+    const go = document.getElementById("go") as HTMLButtonElement;
+
+    // Already in? Skip the gate.
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => d.owner && location.replace("/"))
+      .catch(() => {});
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      go.disabled = true;
+      err.hidden = true;
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-requested-with": "pills" },
+          body: JSON.stringify({ password: pw.value }),
+        });
+        if (res.ok) return location.replace("/");
+        const data = await res.json().catch(() => ({}));
+        err.textContent = data.error || `Error ${res.status}`;
+        err.hidden = false;
+        pw.select();
+      } catch {
+        err.textContent = "Network error.";
+        err.hidden = false;
+      } finally {
+        go.disabled = false;
+      }
+    });
+  </script>
+</BaseLayout>

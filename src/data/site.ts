@@ -1,7 +1,7 @@
 export const siteConfig = {
   name: "MaenExists",
   author: "Maen",
-  domain: "maen.pages.dev",
-  url: "https://maen.pages.dev",
-  description: "A personal knowledge stream rendered as a minimal system interface.",
+  url: "https://maenexists.pages.dev",
+  title: "Some pills I like",
+  description: "Small, dense ideas — quotes and lessons compressed until they are easy to swallow.",
 } as const;

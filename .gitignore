@@ -10,3 +10,4 @@ bun.lockb
 .env.local
 .env.*.local
 !.env.example
+.dev.vars

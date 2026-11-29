@@ -1,4 +1,3 @@
 User-agent: *
-Allow: /
-
-Sitemap: https://maen.pages.dev/sitemap.xml
+Disallow: /gate
+Disallow: /api/
