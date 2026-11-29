@@ -1,87 +1,68 @@
-# MaenExists
+# MaenExists — Some pills I like
 
-MaenExists is a personal blog built with Astro, Markdown, Cloudflare Pages, and plain CSS.
+A personal store of **pills**: quotes and lessons compressed into one or two
+sentences. Capture from anywhere in seconds, then find them again by describing
+what you need, even if you've forgotten the words.
 
-The interface follows a strict rule set:
+- **Stack:** Astro (static UI) · Cloudflare Pages Functions · D1 (SQLite) · Workers AI (`@cf/baai/bge-m3` embeddings)
+- **Visibility:** pills are public by default. Any pill can be marked private; private pills are visible only after login.
+- **Login:** `/gate` (not linked, noindexed). One owner, one password.
 
-- one column
-- one accent color
-- dark mode by default
-- no shadows, gradients, or glass
-- spacing and typography do the work
+## How retrieval works
 
-## Stack
+Every query runs two searches, then fuses them (`src/core/retrieval/engine.ts`):
 
-- Astro
-- Markdown content collections
-- Plain CSS
-- Cloudflare Pages
+| Stage | What it does |
+| --- | --- |
+| Analysis | Unicode normalization (Indic scripts safe), stopwords (negations kept), Porter stemming |
+| Lexical | BM25F over body / source / tags. Each query term is expanded via prefix (search-as-you-type) and trigram-Dice fuzzy matching (typos). Scores are weighted by how much of the query's IDF mass a pill covers |
+| Dense | Cosine between query and pill embeddings (int8-quantized: the scale cancels out of cosine, ~1 KB per pill). Hits must pass a per-query z-score gate and a per-model absolute floor, so "nothing matches" really returns nothing |
+| Fusion | Weighted Reciprocal Rank Fusion (`Σ w / (60 + rank)`), with the lexical vote scaled by coverage |
+| Diversity | MMR re-ranking that demotes near-paraphrases only |
+
+Also included: related pills (z-gated nearest neighbours), a deterministic daily pill, and `#tag` and `"exact phrase"` operators.
+Each result shows why it matched (`sem 0.61`, `lex #1`).
+
+If the model is down or slow (4 s timeout), saving and lexical search keep working.
+Missing embeddings can be backfilled later with "embed now".
+
+## Setup (once)
+
+```bash
+npm install
+npx wrangler login
+npx wrangler d1 create maenexists            # paste database_id into wrangler.toml
+npm run db:migrate                           # apply migrations to remote D1
+npm run hash-password -- --new               # prints a strong password + its hash
+npx wrangler pages secret put ADMIN_PASSWORD_HASH --project-name maenexists
+npx wrangler pages secret put EXPORT_TOKEN --project-name maenexists   # any long random string
+```
+
+For the nightly backup, add repo secrets `SITE_URL` and `EXPORT_TOKEN` (same value).
+See `.github/workflows/backup.yml`. While this repo is public, the backup contains public pills only.
 
 ## Local development
 
 ```bash
-npm install
-npm run dev
+npm run db:migrate:local
+echo 'ADMIN_PASSWORD_HASH=<hash from npm run hash-password>' > .dev.vars
+npm run dev:api          # real Pages Functions + local D1 on :8788 (Workers AI runs remotely)
+npm run dev              # optional: Astro UI with hot reload on :4321, proxies /api to :8788
+npm test                 # node:test; the API tests run real SQL via a node:sqlite D1 shim
 ```
 
-## Daily writing flow
+## Using it
 
-Create a new post draft:
+- `/` focus search · `n` new pill · `⌘/Ctrl+Enter` save · `Esc` clear search
+- Click a pill to see related pills
+- Bulk import: paste notebook text, one pill per paragraph. Optional trailing lines `— source` and `#tag #tag`
+- `exit everywhere` revokes all sessions
 
-```bash
-npm run new:post -- "Your post title"
-```
+## Security model
 
-That command creates a new folder at `contents/blog/<your-post-slug>/` with an `index.md` draft inside it. Write the post, then publish with:
+- PBKDF2-SHA256 password hash (100k iterations, the Workers maximum). No hash configured means login is disabled; there are no fallbacks.
+- Sessions are random 256-bit tokens. D1 stores only their SHA-256. Cookies are `__Host-` prefixed, `HttpOnly`, `Secure`, `SameSite=Strict`, with a 180-day sliding expiry.
+- Login rate limit: 5 attempts per IP per 15 min and 100 globally per hour, counted atomically in D1 *before* the password is checked.
+- Mutations require a custom header and a same-origin `Origin`. CSP and HSTS are set via `public/_headers`. User text is only ever rendered as text, never as HTML.
 
-```bash
-git add .
-git commit -m "Publish your post"
-git push
-```
-
-## What you usually edit
-
-If you are using this as your own writing system, the main files you touch are:
-
-- `contents/blog/<your-post-slug>/index.md` for posts
-- `contents/blog/<your-post-slug>/` for post images and assets
-- `contents/site/home.md` for the homepage intro
-- `contents/site/about.md` for the about page
-
-Everything else is site infrastructure.
-
-Images can live beside a post's `index.md` file and be referenced from Markdown with relative paths like `./cover.png`.
-
-## Deploy to Cloudflare Pages
-
-Use a GitHub or GitLab repo connected to Cloudflare Pages.
-
-- Framework preset: `Astro`
-- Build command: `npm run build`
-- Output directory: `dist`
-- Production branch: `main`
-
-The site URL is configured as `https://maen.pages.dev` in `astro.config.mjs`.
-
-## Open source use
-
-This repo is intentionally easy to fork.
-
-1. Clone the repo.
-2. Update the files in `contents/site/`.
-3. Replace the posts in `contents/blog/`.
-4. Deploy your own copy.
-
-The code is MIT licensed. Your writing can stay yours.
-
-## Repo safety
-
-Recommended GitHub setup for the live site:
-
-1. Keep `main` as the production branch.
-2. Require the `Validate` GitHub Action before merging.
-3. Use pull requests for layout or tooling changes.
-4. Edit files in `contents/` directly for normal publishing.
-
-More detail lives in `docs/repo-safety.md`.
+MIT licensed.

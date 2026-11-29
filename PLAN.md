@@ -1,21 +1,25 @@
-# Plan: MaenExists Evolution
+# Plan: MaenExists
 
 ## Completed
-- [x] Initial Astro project setup
-- [x] Content collection configuration for blog and site content
-- [x] Basic design implementation (minimalist, dark mode)
-- [x] Deployment setup on Cloudflare Pages (active on maenexists.pages.dev)
-- [x] Refined bio and home page copy
-- [x] Removed placeholder blog posts and initial draft post
-- [x] Obsidian friction-free writing workflow and blog template integration
-- [x] Secret browser writing studio at /write with rock-solid authentication, live blog emulation, template preloading, and permanent date lock on edits
-- [x] Stabilize CI pipeline (GitHub Actions lockfile resolution)
+- [x] Pivot from blog to pills store (blog and /write studio removed on 2026-11-29; history kept in git)
+- [x] Hybrid retrieval engine: BM25F + fuzzy/prefix, int8 dense, z-gating, coverage-weighted RRF, MMR
+- [x] Calibrated on real bge-m3 output (corpus centering tried and rejected; see commit ab1b926)
+- [x] D1 schema, pills API, PBKDF2 auth, D1 sessions, atomic rate limit, CSRF, export
+- [x] Ledger UI: live search, capture, inline edit, private flag, related, daily pill, tags, bulk import
+- [x] Nightly git backup workflow (public pills only while the repo is public)
+- [x] Domain aligned to maenexists.pages.dev in config
 
 ## In Progress
-- [ ] Domain alignment
+- [ ] Production setup: create remote D1, set the database_id, set secrets, deploy (see README > Setup)
 
-## Future Tasks
-- [ ] Write first set of technical blog posts
-- [ ] Implement a simple projects showcase page
-- [ ] Explore non-bloated discussion/comment options
-- [ ] Continuous refinement of the reading experience
+## Next
+- [ ] Import the paper notebook ("Some pills I like")
+- [ ] Decide on the private-pill backup: private repo, or keep public-only
+- [ ] Passkey (WebAuthn) login as a second factor or password replacement
+- [ ] Query spell-correction before embedding (misspelled single words embed poorly)
+- [ ] Spaced resurfacing: bring back pills you haven't seen in a while
+- [ ] PWA share target: share text from any app straight into capture
+
+## Notes
+- Workers Free has a 10 ms CPU limit. PBKDF2 login and cold index builds can exceed it.
+  The Workers Paid plan ($5/mo, 30 s CPU) is recommended.

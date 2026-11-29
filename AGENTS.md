@@ -58,3 +58,9 @@ You need to understand:
 
 
 *In Summary* - You need to be the builder who writes code to solve problems like a world class engineer for Maen .
+
+## Project Notes (MaenExists)
+
+- Node comes from mise: run tools as `mise x node@22 -- npm test` (the bare `npx` shim has no default version set).
+- `npm test` runs `node --test` with native TS type stripping. Avoid TS-only syntax that can't be stripped (parameter properties, enums).
+- Retrieval tuning constants live at the top of `src/core/retrieval/engine.ts` and were calibrated on real bge-m3 output. Re-measure on real data before changing them.
