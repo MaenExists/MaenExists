@@ -71,7 +71,12 @@ const DENSE_TOP = 50;
 const DENSE_MIN_Z = 1.0; // ≈ top 16% of a normal distribution
 const DENSE_ONLY_MIN_Z = 2.0; // dense-only hits must be clearly exceptional
 const Z_MIN_CORPUS = 12; // below this the std estimate is unreliable -> skip gating
-const MMR_LAMBDA = 0.78;
+// MMR: λ trades relevance vs redundancy. Redundancy only counts above a
+// near-duplicate threshold, so same-topic-but-different pills are never
+// punished — only paraphrases are. That makes a low λ safe.
+const MMR_LAMBDA = 0.5;
+const DUP_COSINE = 0.8; // bge-m3: paraphrases ≳ 0.85, same topic ≈ 0.6–0.75
+const DUP_JACCARD = 0.6; // fallback when a pill has no embedding
 
 interface Posting {
   doc: number; // index into docs[]
@@ -380,23 +385,36 @@ export class PillIndex {
     return inter / (sa.size + sb.size - inter);
   }
 
+  /** Redundancy in [0, 1]: 0 until the near-duplicate threshold, then linear to 1. */
+  private redundancy(a: number, b: number): number {
+    const both = this.docs[a].vector && this.docs[b].vector;
+    const tau = both ? DUP_COSINE : DUP_JACCARD;
+    const s = this.similarity(a, b);
+    return s <= tau ? 0 : (s - tau) / (1 - tau);
+  }
+
   /**
-   * MMR:  argmax_d  λ · rel(d) − (1 − λ) · max_{s ∈ S} sim(d, s)
-   * rel is fused score scaled to [0, 1] so both terms live on the same scale.
+   * MMR:  argmax_d  λ · rel(d) − (1 − λ) · max_{s ∈ S} redundancy(d, s)
+   *
+   * rel must have real spread: raw RRF scores all sit within a few % of each
+   * other (k = 60), which would let diversity swamp relevance. So rel is the
+   * fused score min-max scaled over the pool into [0.1, 1].
    */
   private mmr(pool: [number, number][], limit: number): [number, number][] {
     if (pool.length <= 1) return pool;
-    const maxRel = pool[0][1];
+    const max = pool[0][1];
+    const min = pool[pool.length - 1][1];
+    const rel = (s: number) => (max === min ? 1 : 0.1 + (0.9 * (s - min)) / (max - min));
     const remaining = [...pool];
     const selected: [number, number][] = [];
     while (selected.length < limit && remaining.length > 0) {
       let bestIdx = 0;
       let bestVal = -Infinity;
       for (let i = 0; i < remaining.length; i++) {
-        const [doc, rel] = remaining[i];
-        let maxSim = 0;
-        for (const [s] of selected) maxSim = Math.max(maxSim, this.similarity(doc, s));
-        const val = MMR_LAMBDA * (rel / maxRel) - (1 - MMR_LAMBDA) * maxSim;
+        const [doc, score] = remaining[i];
+        let red = 0;
+        for (const [s] of selected) red = Math.max(red, this.redundancy(doc, s));
+        const val = MMR_LAMBDA * rel(score) - (1 - MMR_LAMBDA) * red;
         if (val > bestVal) {
           bestVal = val;
           bestIdx = i;
