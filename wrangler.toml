@@ -7,8 +7,7 @@ compatibility_date = "2026-11-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "maenexists"
-# Replace with the id printed by: npx wrangler d1 create maenexists
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "9bc17cbd-ddf9-420a-b5a5-a5cecb6b7291"
 migrations_dir = "migrations"
 
 [ai]
