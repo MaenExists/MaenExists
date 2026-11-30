@@ -1,0 +1,32 @@
+{
+  "format": "maenexists-pills/v1",
+  "pills": [
+    {
+      "id": 1,
+      "body": "Invent , Build , Transform and Destroy",
+      "source": "",
+      "tags": [],
+      "private": false,
+      "createdAt": 1795953459620,
+      "updatedAt": 1795953459620
+    },
+    {
+      "id": 2,
+      "body": "Normality is Boring",
+      "source": "",
+      "tags": [],
+      "private": false,
+      "createdAt": 1795953478590,
+      "updatedAt": 1795953478590
+    },
+    {
+      "id": 3,
+      "body": "... Compressed iteration speed , System Thinking and first principles to build great products ....",
+      "source": "",
+      "tags": [],
+      "private": false,
+      "createdAt": 1795957650305,
+      "updatedAt": 1795957650305
+    }
+  ]
+}
